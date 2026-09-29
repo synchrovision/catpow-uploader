@@ -11,6 +11,7 @@ if(!defined('ENV_FILE_NAME')){define('ENV_FILE_NAME',null);}
 chdir(ABSPATH);
 
 require_once __DIR__.'/vendor/autoload.php';
+require_once __DIR__.'/proxy.php';
 $dotenv=Dotenv\Dotenv::createImmutable(APP_PATH,ENV_FILE_NAME);
 $dotenv->safeLoad();
 /* upload */
@@ -54,7 +55,7 @@ function upload_files_with_sftp($files){
 	assert(isset($_ENV['SFTP_HOST']),'require SFTP_HOST');
 	assert(isset($_ENV['SFTP_USER']),'require SFTP_USER');
 	assert(isset($_ENV['SFTP_PEM']) || isset($_ENV['SFTP_PASSWORD']),'require SFTP_PEM or SFTP_PASSWORD');
-	$sftp=new SFTP($_ENV['SFTP_HOST'],$_ENV['SFTP_PORT']??22);
+	$sftp=uploader_sftp_connection();
 	if(isset($_ENV['SFTP_PEM'])){
 		$key=PublicKeyLoader::load(file_get_contents(APP_PATH.'/'.$_ENV['SFTP_PEM']),$_ENV['SFTP_PEM_PASSWORD']??false);
 		if(!$sftp->login($_ENV['SFTP_USER'],$key)){
@@ -100,6 +101,7 @@ function upload_files_with_sftp($files){
 	
 }
 function upload_files_with_ftp($files){
+	if(uploader_proxy_config('FTP')!==null){return transfer_files_with_ftp_proxy($files);}
 	assert(isset($_ENV['FTP_HOST']),'require FTP_HOST');
 	assert(isset($_ENV['FTP_USER']),'require FTP_USER');
 	assert(isset($_ENV['FTP_PASSWORD']),'require FTP_PASSWORD');
@@ -223,7 +225,7 @@ function download_files_with_sftp($files){
 	assert(isset($_ENV['SFTP_HOST']),'require SFTP_HOST');
 	assert(isset($_ENV['SFTP_USER']),'require SFTP_USER');
 	assert(isset($_ENV['SFTP_PEM']) || isset($_ENV['SFTP_PASSWORD']),'require SFTP_PEM or SFTP_PASSWORD');
-	$sftp=new SFTP($_ENV['SFTP_HOST'],$_ENV['SFTP_PORT']??22);
+	$sftp=uploader_sftp_connection();
 	if(isset($_ENV['SFTP_PEM'])){
 		$key=PublicKeyLoader::load(file_get_contents(APP_PATH.'/'.$_ENV['SFTP_PEM']));
 		if(!$sftp->login($_ENV['SFTP_USER'],$key)){
@@ -262,6 +264,7 @@ function download_files_with_sftp($files){
 	
 }
 function download_files_with_ftp($files){
+	if(uploader_proxy_config('FTP')!==null){return transfer_files_with_ftp_proxy($files,true);}
 	assert(isset($_ENV['FTP_HOST']),'require FTP_HOST');
 	assert(isset($_ENV['FTP_USER']),'require FTP_USER');
 	assert(isset($_ENV['FTP_PASSWORD']),'require FTP_PASSWORD');

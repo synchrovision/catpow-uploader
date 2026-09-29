@@ -43,6 +43,43 @@ SFTP_PEM="PATH TO YOUR PEM FILE"
 
 If you use another FTP connection for testup, create .env.test file like same.
 
+### HTTP CONNECT proxy
+
+Set `FTP_PROXY` or `SFTP_PROXY` in the same `.env` (or `.env.test`) as the
+connection settings. Both upload and download use the proxy. Omit the setting
+or leave it empty to keep the existing direct connection.
+
+```env
+FTP_PROXY="http://proxy.example.com:8080"
+FTP_PROXY_USER="proxy-user"
+FTP_PROXY_PASSWORD="proxy-password"
+FTP_PROXY_TIMEOUT=30
+
+SFTP_PROXY="http://proxy.example.com:8080"
+SFTP_PROXY_USER="proxy-user"
+SFTP_PROXY_PASSWORD="proxy-password"
+SFTP_PROXY_TIMEOUT=30
+```
+
+Proxy credentials are optional (HTTP Basic authentication); keep them in the
+separate settings rather than in the URL. The default proxy port is 8080 and
+the default connection timeout is 30 seconds. FTP also uses this timeout to
+detect stalled transfers. HTTP CONNECT is supported; SOCKS, HTTPS proxy URLs,
+and FTP gateway login conventions are not supported. Proxy failures stop the
+operation without falling back to a direct connection.
+
+FTP proxy connections require the PHP `curl` extension and passive mode.
+The proxy must permit CONNECT to the FTP control port **and** the server's
+passive data ports. Uploads, deletion entries (`- path/to/file`), downloads,
+and recursive directory downloads (using MLSD) are supported. `FTP_ROOT_PATH`
+may be relative to the login directory or absolute. As with existing direct
+connections, uploads default to explicit FTPS and downloads default to plain
+FTP; set `FTP_SSL=on` or `FTP_SSL=off` explicitly to use the same choice for
+both. Proxied FTPS verifies the server certificate using cURL's CA settings.
+
+SFTP retains the existing password and PEM key authentication. The proxy must
+permit CONNECT to `SFTP_PORT` (22 by default).
+
 Usage
 --
 
@@ -141,3 +178,13 @@ Environment
 --
 
 Require PHP 8.0 CLI
+
+Proxy integration tests (PHP with curl and Python 3.9+):
+
+```command
+python3 tests/proxy_integration.py
+```
+
+The tests use temporary files and loopback-only mock servers. They cover FTP
+file operations and HTTP CONNECT handoff to phpseclib; they do not perform a
+full SSH authentication or a successful FTPS handshake.
