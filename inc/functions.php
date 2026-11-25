@@ -452,8 +452,11 @@ function get_all_files_in_git($dir=''){
 }
 function get_files_for_commit($commit,$dir=''){
 	$rel_path=get_git_dir_info($dir)['rel_path'];
-	$files=do_git_command('git diff-tree -r --name-only --no-commit-id --diff-filter=d '.$commit,$dir);
-	$removed_files=do_git_command('git diff-tree -r --name-only --no-commit-id --diff-filter=D '.$commit,$dir);
+	$parents=do_git_command('git rev-parse --verify --quiet --end-of-options '.escapeshellarg($commit.'^1'),$dir);
+	if(empty($parents)){return [];}
+	$revisions=escapeshellarg($parents[0]).' '.escapeshellarg($commit).' --';
+	$files=do_git_command('git diff-tree -r --name-only --no-commit-id --diff-filter=d '.$revisions,$dir);
+	$removed_files=do_git_command('git diff-tree -r --name-only --no-commit-id --diff-filter=D '.$revisions,$dir);
 	if(!empty($rel_path)){
 		foreach($files as $i=>$file){
 			$files[$i]=get_rel_path(ABSPATH,realpath($rel_path.'/'.$file));
