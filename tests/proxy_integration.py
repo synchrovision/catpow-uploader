@@ -55,12 +55,16 @@ class FTP(socketserver.StreamRequestHandler):
                 elif command == 'SIZE':
                     reply(f'213 {len(files[path])}' if path in files else '550 No file')
                 elif command == 'MDTM': reply('213 20260101000000')
-                elif command == 'EPSV':
+                elif command in ('EPSV', 'PASV'):
                     passive = socket.socket()
                     passive.bind(('127.0.0.1', 0))
                     passive.listen()
                     passive.settimeout(5)
-                    reply(f'229 Entering Extended Passive Mode (|||{passive.getsockname()[1]}|)')
+                    port = passive.getsockname()[1]
+                    if command == 'EPSV':
+                        reply(f'229 Entering Extended Passive Mode (|||{port}|)')
+                    else:
+                        reply(f'227 Entering Passive Mode (127,0,0,1,{port // 256},{port % 256})')
                 elif command in ('STOR', 'RETR', 'MLSD', 'LIST'):
                     if command == 'RETR' and path not in files:
                         reply('550 Missing file')
@@ -76,7 +80,7 @@ class FTP(socketserver.StreamRequestHandler):
                         else:
                             rows = []
                             for name in sorted(dirs | files.keys()):
-                                if name != cwd and posixpath.dirname(name) == cwd:
+                                if name != path and posixpath.dirname(name) == path:
                                     kind = 'file' if name in files else 'dir'
                                     rows.append(f'type={kind}; {posixpath.basename(name)}\r\n')
                             data.sendall(''.join(rows).encode())
@@ -88,6 +92,11 @@ class FTP(socketserver.StreamRequestHandler):
                         del files[path]
                         reply('250 Deleted')
                     else: reply('550 No file')
+                elif command == 'RMD':
+                    if path in dirs and not any(name.startswith(path + '/') for name in dirs | files.keys()):
+                        dirs.remove(path)
+                        reply('250 Removed')
+                    else: reply('550 Cannot remove directory')
                 elif command == 'QUIT':
                     reply('221 Bye')
                     break
@@ -176,10 +185,21 @@ with tempfile.TemporaryDirectory(prefix='uploader-proxy-') as tmp:
         print(result.stdout.strip())
     try:
         for root in ('root', '/absolute', '', '/'):
+            target = posixpath.join(root if root.startswith('/') else posixpath.join('/home', root), 'nested')
+            dirs.update({target, target + '/deeper/empty', target + '/.git'})
+            files[target + '/.git/hidden'] = b'hidden'
             (workspace / 'nested/file #%.bin').write_bytes(b'\0binary\xff')
             (workspace / 'nested/deeper/text.txt').write_bytes(b'hello\r\n')
             run('ftp', {'FTP_ROOT_PATH': root})
             assert not files, f'Delete did not remove files: {files}'
+            assert target not in dirs, f'Directory was not removed: {target}'
+        target = '/home/root/nested'
+        dirs.update({target, target + '/deeper', target + '/deeper/empty'})
+        files[target + '/deeper/.hidden'] = b'hidden'
+        files['/home/root/keep'] = b'keep'
+        run('ftp_direct_delete', {'FTP_PROXY': '', 'FTP_HOST': '127.0.0.1', 'FTP_ROOT_PATH': 'root'})
+        assert target not in dirs and files == {'/home/root/keep': b'keep'}
+        del files['/home/root/keep']
         assert any(target != f'ftp.invalid:{ftp.server_address[1]}' for target in tunnels)
         assert ('TYPE', 'A') in commands and ('TYPE', 'I') in commands
         run('tunnel')

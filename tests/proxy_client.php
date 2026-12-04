@@ -11,7 +11,12 @@ switch($argv[3]){
 		download_files_with_ftp(['nested']);
 		check(file_get_contents(ABSPATH.'/nested/file #%.bin')==="\0binary\xff",'Binary round trip failed');
 		check(file_get_contents(ABSPATH.'/nested/deeper/text.txt')==="hello\r\n",'Text round trip failed');
-		upload_files_with_ftp(['- nested/file #%.bin','- nested/deeper/text.txt']);
+		unset($_ENV['SFTP_HOST']);
+		upload_files(['- nested/file #%.bin','- nested/']);
+		break;
+	case 'ftp_direct_delete':
+		unset($_ENV['SFTP_HOST']);
+		upload_files(['- nested/']);
 		break;
 	case 'tunnel':
 		$socket=uploader_http_tunnel(uploader_proxy_config('SFTP'),'ssh.invalid',22);

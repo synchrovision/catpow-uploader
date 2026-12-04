@@ -74,6 +74,7 @@ function uploader_http_tunnel($proxy,$host,$port){
 }
 
 class UploaderProxyFTP{
+	private const CURL_QUOTE_ERROR=21; // libcurl CURLE_QUOTE_ERROR
 	private $proxy;
 	private $ssl;
 	public function __construct($download=false){
@@ -113,7 +114,8 @@ class UploaderProxyFTP{
 			$result=curl_exec($con);
 			if($result===false){
 				// Do not include server/proxy responses, which may contain credentials.
-				throw new RuntimeException('FTP proxy operation failed (cURL '.curl_errno($con).')');
+				$error=curl_errno($con);
+				throw new RuntimeException('FTP proxy operation failed (cURL '.$error.')',$error);
 			}
 			return $result;
 		}
@@ -128,10 +130,28 @@ class UploaderProxyFTP{
 		}
 		finally{fclose($fp);}
 	}
-	public function delete($file){
-		if(strpbrk($file,"\r\n\0")!==false){throw new InvalidArgumentException('Invalid FTP delete path');}
+	private function deleteEntry($command,$file){
 		// CWD is performed by cURL before PREQUOTE, so relative roots work too.
-		$this->request(dirname($file).'/',[CURLOPT_NOBODY=>true,CURLOPT_PREQUOTE=>['DELE '.basename($file)]]);
+		$this->request(dirname($file).'/',[CURLOPT_NOBODY=>true,CURLOPT_PREQUOTE=>[$command.' '.basename($file)]]);
+	}
+	public function delete($file){
+		$file=rtrim($file,'/');
+		if(!uploader_can_delete_path($file)){throw new InvalidArgumentException('Invalid FTP delete path');}
+		try{$this->deleteEntry('DELE',$file);}
+		catch(RuntimeException $e){
+			if($e->getCode()!==self::CURL_QUOTE_ERROR){throw $e;}
+			$this->deleteDirectory($file);
+		}
+	}
+	private function deleteDirectory($dir){
+		try{$this->deleteEntry('RMD',$dir);return;}
+		catch(RuntimeException $e){if($e->getCode()!==self::CURL_QUOTE_ERROR){throw $e;}}
+		foreach($this->directoryEntries($dir) as [$path,$type]){
+			if(!uploader_can_delete_path($path)){throw new RuntimeException('Invalid FTP delete path');}
+			if($type==='dir'){$this->deleteDirectory($path);}
+			else{$this->deleteEntry('DELE',$path);}
+		}
+		$this->deleteEntry('RMD',$dir);
 	}
 	public function download($file,$local){
 		$dir=dirname($local);
@@ -151,24 +171,30 @@ class UploaderProxyFTP{
 	}
 	public function files($file){
 		try{$this->request($file,[CURLOPT_NOBODY=>true]);return [$file];}
-		catch(RuntimeException $e){
-			// As in the native FTP implementation, try a directory listing if SIZE fails.
-			$list=$this->request(rtrim($file,'/').'/',[CURLOPT_CUSTOMREQUEST=>'MLSD']);
-		}
+		catch(RuntimeException $e){}
 		$files=[];
+		foreach($this->directoryEntries($file) as [$path,$type]){
+			if(in_array(basename($path),['.DS_Store','_notes','.git'],true)){continue;}
+			if($type==='dir'){$files=array_merge($files,$this->files($path));}
+			elseif($type==='file'){$files[]=$path;}
+		}
+		return $files;
+	}
+	private function directoryEntries($dir){
+		$dir=rtrim($dir,'/').'/';
+		$list=$this->request($dir,[CURLOPT_CUSTOMREQUEST=>'MLSD']);
 		foreach(explode("\n",$list) as $line){
 			if(trim($line)===''){continue;}
 			if(!preg_match('/^(.+?;) (.*)$/',rtrim($line,"\r"),$match)){
 				throw new RuntimeException('Invalid FTP MLSD response');
 			}
 			$name=$match[2];
-			if(in_array($name,['.','..','.DS_Store','_notes','.git'],true)){continue;}
+			preg_match('/(?:^|;)type=([^;]+);/i',$match[1],$type);
+			$type=strtolower($type[1]??'');
+			if($name==='.' || $name==='..' || in_array($type,['cdir','pdir'],true)){continue;}
 			if($name==='' || strpbrk($name,"/\\\0")!==false){throw new RuntimeException('Invalid FTP listing name');}
-			$path=rtrim($file,'/').'/'.$name;
-			if(preg_match('/(?:^|;)type=dir;/i',$match[1])){$files=array_merge($files,$this->files($path));}
-			elseif(preg_match('/(?:^|;)type=file;/i',$match[1])){$files[]=$path;}
+			yield [$dir.$name,$type];
 		}
-		return $files;
 	}
 }
 

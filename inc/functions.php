@@ -29,7 +29,7 @@ function upload_files($files){
 }
 function extract_dir_to_files($files){
 	for($i=0,$l=count($files);$i<$l;$i++){
-		if(is_dir($files[$i])){
+		if(substr($files[$i],0,2)!=='- ' && is_dir($files[$i])){
 			$dir=trim(array_splice($files,$i,1)[0],'/');
 			foreach(scandir($dir) as $file){
 				if(in_array($file,['.','..','.DS_Store','_notes','.git'],true)){continue;}
@@ -77,15 +77,16 @@ function upload_files_with_sftp($files){
 		}
 	}
 	foreach($files as $file){
-		$dir=dirname($file);
-		if(!$sftp->is_dir($dir)){$sftp->mkdir($dir,0755,true);}
 		if(substr($file,0,2)==='- '){
-			$file=substr($file,2);
-			if($sftp->delete($file)){
+			$file=rtrim(substr($file,2),'/');
+			if(uploader_can_delete_path($file) && uploader_sftp_delete($sftp,$file)){
 				echo "delete {$file}\n";
 			}
+			else{echo "failed to delete {$file}\n";}
 			continue;
 		}
+		$dir=dirname($file);
+		if(!$sftp->is_dir($dir)){$sftp->mkdir($dir,0755,true);}
 		if($sftp->put($file,ABSPATH.'/'.$file,SFTP::SOURCE_LOCAL_FILE)){
 			echo "upload {$file}\n";
 		}
@@ -99,6 +100,25 @@ function upload_files_with_sftp($files){
 	}
 	echo "sftp connection end\n";
 	
+}
+function uploader_can_delete_path($path){
+	return !in_array(basename($path),['','.','..'],true) && strpbrk($path,"\r\n\0")===false;
+}
+function uploader_sftp_delete($sftp,$path){
+	$stat=$sftp->lstat($path);
+	if(($stat['type']??null)!==NET_SFTP_TYPE_DIRECTORY){return $sftp->delete($path,false);}
+	$entries=$sftp->rawlist($path);
+	if($entries===false){return $sftp->rmdir($path);}
+	foreach($entries as $name=>$entry){
+		if($name==='.' || $name==='..'){continue;}
+		if(!uploader_can_delete_path($name) || strpos($name,'/')!==false){return false;}
+		$child=$path.'/'.$name;
+		$deleted=($entry['type']??null)===NET_SFTP_TYPE_DIRECTORY
+			? uploader_sftp_delete($sftp,$child)
+			: $sftp->delete($child,false);
+		if(!$deleted){return false;}
+	}
+	return $sftp->rmdir($path);
 }
 function upload_files_with_ftp($files){
 	if(uploader_proxy_config('FTP')!==null){return transfer_files_with_ftp_proxy($files);}
@@ -116,15 +136,20 @@ function upload_files_with_ftp($files){
 		if(empty($_ENV['FTP_PASSIVE']) || !in_array($_ENV['FTP_PASSIVE'],['no',0])){ftp_pasv($con,true);}
 		if(!empty($_ENV['FTP_ROOT_PATH'])){
 			ftp_mkdir_recursive($con,$_ENV['FTP_ROOT_PATH']);
-			ftp_chdir($con,$_ENV['FTP_ROOT_PATH']);
+			if(!@ftp_chdir($con,$_ENV['FTP_ROOT_PATH'])){
+				echo "ftp failed to change directory to {$_ENV['FTP_ROOT_PATH']}\n";
+				ftp_close($con);
+				return false;
+			}
 		}
 		$dir=ABSPATH;
 		foreach($files as $file){
 			if(substr($file,0,2)==='- '){
-				$file=substr($file,2);
-				if(ftp_delete($con,$file)){
+				$file=rtrim(substr($file,2),'/');
+				if(uploader_can_delete_path($file) && uploader_ftp_delete($con,$file)){
 					echo "delete {$file}\n";
 				}
+				else{echo "failed to delete {$file}\n";}
 				continue;
 			}
 			if($fp=fopen($dir.'/'.$file,'r')){
@@ -147,6 +172,22 @@ function upload_files_with_ftp($files){
 	else{
 		echo "ftp connection failed\n";
 	}
+}
+function uploader_ftp_delete($con,$path,$is_directory=false){
+	if(!$is_directory && @ftp_delete($con,$path)){return true;}
+	if(@ftp_rmdir($con,$path)){return true;}
+	$entries=@ftp_mlsd($con,$path);
+	if($entries===false){return false;}
+	foreach($entries as $entry){
+		$name=$entry['name'];
+		$type=strtolower($entry['type']??'');
+		if($name==='.' || $name==='..' || in_array($type,['cdir','pdir'],true)){continue;}
+		if(!uploader_can_delete_path($name) || strpos($name,'/')!==false){return false;}
+		$child=$path.'/'.$name;
+		$deleted=$type==='dir'?uploader_ftp_delete($con,$child,true):@ftp_delete($con,$child);
+		if(!$deleted){return false;}
+	}
+	return @ftp_rmdir($con,$path);
 }
 function ftp_mkdir_recursive($con,$dir){
 	$org=ftp_pwd($con);
